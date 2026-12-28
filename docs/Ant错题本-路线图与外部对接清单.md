@@ -1,6 +1,6 @@
-# Ant错题本 · 路线图与外部对接清单（2026-12-28，更新至 v4.3.0）
+# Ant错题本 · 路线图与外部对接清单（2026-12-28，更新至 v4.4.0）
 
-> 本文对应 v4.3.0：**坚果云 WebDAV 云备份已落地并真实上传验证**（见第三节）；本轮其余本地功能见《方案说明与准备清单.md》「1t. v4.3.0 修正明细」。
+> 本文对应 v4.4.0：**坚果云 WebDAV 云备份已落地并真实上传验证**（见第三节）；v4.4.0 新增错题本间错题移动（本地功能，见《方案说明与准备清单.md》「1u. v4.4.0 修正明细」），以下外部对接项（GitHub 升级接口 / 共享题库 / AI 搜题）待对应凭据与选型。
 > 本文回答：软件技术栈、能否用 Rust 重写；并给出 GitHub 发布与升级接口、共享题库云、AI 搜题 / 以图搜图对接的设计与待办（需要你提供仓库 / 密钥 / 选型后即可实施）。
 
 ## 一、这个软件是用什么开发的？能不能用 Rust 写？
@@ -57,7 +57,9 @@
 
 ## 四、GitHub 发布 + 软件升级接口
 
-- 你已有 / 将建的开源仓库（需提供 `owner/repo` 与默认分支）。发布流程：
+> **已发布（2026-12-28）**：仓库 <https://github.com/Antlovecat/ant-cuotiben>（Public，MIT）；首个 Release <https://github.com/Antlovecat/ant-cuotiben/releases/tag/v4.3.0>，资产 `CuotiStudio-Windows-v4.3.0.zip`（489.8 MB）、`CuotiStudio-Windows-v4.3.0-update.zip`（489.8 MB）、`latest.json`。仓库含源码（`desktop/`、`dev/`、`android/` 原型、脱敏 `docs/`）、`README.md`、`LICENSE`、`THIRD-PARTY-NOTICES.md`、`requirements.txt`、`assets/logo*` 与 `docs/screenshots/`；发布脚本 `dev/publish_github.py`（`init` 推源码 / `release` 建 Release 传资产，空仓库会先用 Contents API 引导初始化）。
+
+- 仓库：`Antlovecat/ant-cuotiben`，默认分支 `main`；发布流程：
   1. `release/` 下生成 `错题工坊-CuotiStudio-Windows-vX.Y.Z.zip` 与 `-覆盖更新.zip`；
   2. GitHub Releases 打 tag `vX.Y.Z`，上传两个 zip 与 `覆盖安装.bat`；
   3. 源码推送 + `LICENSE`（建议 MIT）+ `README.md` + `.gitignore`（排除 `dist*`、`build*`、`release/CuotiStudio/_internal/data`、`*.db`）。
@@ -65,7 +67,7 @@
   - `GET https://api.github.com/repos/{owner}/{repo}/releases/latest` → 读取 `tag_name`、`body`、`assets`；
   - 与 `config.VERSION` 做语义版本比较；有新版时弹窗显示更新说明 + 「打开下载页 / 下载覆盖更新包」；可选「启动时静默检查」（设置项 `update_check_on_start`、`update_repo`）。
   - 也支持自建 / Gitee 镜像：设置自定义 `update_manifest_url`（返回 `{version, url, notes, sha256}` 的 JSON）。
-  - 待你提供：GitHub 仓库地址、Release 命名规则（默认 `vX.Y.Z`）、是否开启启动检查、是否需要自动下载并校验 SHA-256。
+  - 待定：是否开启启动检查、是否需要自动下载并校验 SHA-256（仓库地址与命名规则已确定：`vX.Y.Z`）。
 
 ## 五、共享题库云（每个使用者独立编号 + 总库去重）
 
@@ -121,7 +123,7 @@
 
 ## 七、需要你确认 / 提供的清单（按优先级）
 
-1. GitHub 仓库地址（`owner/repo`）与是否现在就要我生成 README / LICENSE / release 工作流草案 → 用于「升级接口」与开源发布。
+1. ~~GitHub 仓库~~ → **已建并发布：`Antlovecat/ant-cuotiben` + Release v4.3.0**（见第四节）；升级接口 `updater.py` 待 v4.5.0 实现。
 2. ~~坚果云账号 + 应用密码~~ → **已提供，v4.3.0 已实现并真实上传验证**（见第三节）。
 3. 百度智能云 / 腾讯云的 API Key（做 AI 搜题 / 以图搜图）；是否同意先「移除 360 → 用百度 / 必应 + 搜狗 / 百度识图」过渡。
 4. 共享题库服务端选型：A（GitHub Actions 合并）/ B（Cloudflare）/ C（自建 Rust 服务）。
@@ -130,7 +132,8 @@
 ## 八、版本进度
 
 - **v4.3.0（已完成）**：坚果云 WebDAV 备份（上传 / 列表 / 恢复 / 测试连接 / 退出自动备份 / 应用密码 DPAPI 加密）+ 离线 Mock WebDAV 回归 [64] + 真实坚果云上传验证。
-- **v4.4.0（待你提供后实施）**：
+- **v4.4.0（已完成）**：错题本内错题移动（工具栏「移动题目」/ 右键菜单 → 批量勾选移动到另一错题本；来源编号自动递补、目标末尾连续编号、字段与附图随题保留）+ 回归 [65] 与自检 `MovedQ`。
+- **v4.5.0（待你提供后实施）**：
   - GitHub 升级检查（最新 Release 对比 + 下载覆盖更新包 + 设置项）与开源仓库文档（README / LICENSE / release 工作流）；
   - 移除 360 依赖，接入百度 / 必应检索与可配置 AI 接口框架（OpenAI 兼容 / 百度 / 腾讯适配器）；
   - 共享题库：贡献包上传 / 按用户编号恢复（先按选定服务端出接口联调）。

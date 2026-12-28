@@ -384,6 +384,46 @@ def delete_question(qid: str) -> None:
         resequence_questions(row["notebook_id"])
 
 
+def move_questions(qids: list[str], target_notebook_id: str) -> dict:
+    """把若干题目移动到另一个错题本（v4.4.0）。
+
+    - 题目本身内容（题干 / 分类 / 题型 / 错因 / 附图 / 原图路径 / 单题空行）随题一起走，不复制、不丢字段；
+    - 目标错题本：按原错题本内的先后顺序（编号小的在前）追加到末尾，编号接着目标当前最大编号往后排；
+    - 来源错题本：移走后的空号自动由后序题目往前递补（重新连续编号 1..N）；
+    - 已经在目标错题本里的题目忽略不计。
+    返回 {"moved": 实际移动题数, "sources": [来源错题本 id...], "target": 目标 id,
+          "target_seqs": [移动后在目标中的编号...], "resequenced_sources": {来源 id: 递补调整题数}}
+    """
+    ids = [str(x) for x in dict.fromkeys(qids or []) if str(x or "").strip()]
+    if not ids:
+        return {"moved": 0, "sources": [], "target": target_notebook_id,
+                "target_seqs": [], "resequenced_sources": {}}
+    with connect() as con:
+        tgt = con.execute("SELECT id FROM notebooks WHERE id=?", (target_notebook_id,)).fetchone()
+        if not tgt:
+            raise ValueError("目标错题本不存在")
+        marks = ",".join("?" for _ in ids)
+        rows = con.execute(
+            f"SELECT id, notebook_id, seq, created_at FROM questions WHERE id IN ({marks})",
+            ids).fetchall()
+        moving = [r for r in rows if r["notebook_id"] != target_notebook_id]
+        moving.sort(key=lambda r: (int(r["seq"] or 0) or 2147483647,
+                                   r["created_at"] or "", r["id"]))
+        sources = sorted({r["notebook_id"] for r in moving if r["notebook_id"]})
+        mx = con.execute("SELECT COALESCE(MAX(seq), 0) FROM questions WHERE notebook_id=?",
+                         (target_notebook_id,)).fetchone()[0]
+        now = _now()
+        new_seqs: list[int] = []
+        for i, r in enumerate(moving, start=1):
+            seq = int(mx or 0) + i
+            con.execute("UPDATE questions SET notebook_id=?, seq=?, updated_at=? WHERE id=?",
+                        (target_notebook_id, seq, now, r["id"]))
+            new_seqs.append(seq)
+    resequenced = {sid: resequence_questions(sid) for sid in sources}
+    return {"moved": len(moving), "sources": sources, "target": target_notebook_id,
+            "target_seqs": new_seqs, "resequenced_sources": resequenced}
+
+
 def _backup_image_paths(data: dict) -> set[str]:
     """收集备份中引用的本地图片绝对路径（不含网址与内嵌 data URI）。"""
     out: set[str] = set()

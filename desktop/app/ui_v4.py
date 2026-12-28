@@ -1298,7 +1298,9 @@ class MainWindow(QMainWindow):
         for text, slot in [("新建", self._new_notebook), ("重命名", self._rename_notebook),
                            ("删除", self._delete_notebook), ("编辑题目", self._edit_question),
                            ("增加附图", lambda _=False: self._add_question_figures()),
-                           ("删除题目", self._delete_question), ("重新排序", self._resequence_current_notebook),
+                           ("删除题目", self._delete_question),
+                           ("移动题目", self._move_question_dialog),
+                           ("重新排序", self._resequence_current_notebook),
                            ("分类管理", self._manage_categories), ("搜题换配图", self._replace_question_image),
                            ("加入组卷", self._add_current_q_to_paper), ("导出备份", self._export_backup),
                            ("导入备份", self._import_backup)]:
@@ -1347,6 +1349,9 @@ class MainWindow(QMainWindow):
         self.q_list = QListWidget()
         self.q_list.currentItemChanged.connect(self._show_question_detail)
         self.q_list.itemDoubleClicked.connect(lambda *_: self._edit_question())
+        # v4.4.0：右键菜单（编辑 / 移动到其他错题本 / 增加附图 / 加入组卷 / 删除）
+        self.q_list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.q_list.customContextMenuRequested.connect(self._q_list_menu)
         sp.addWidget(self.q_list)
         self.detail = QScrollArea()
         self.detail.setWidgetResizable(True)
@@ -6066,6 +6071,177 @@ class MainWindow(QMainWindow):
             self._refresh_notebooks()
             self.statusBar().showMessage(f"已删除 No.{seq or '?'} 错题，同错题本后续编号已自动往前递补")
 
+    # ---------- v4.4.0 错题移动：把一个错题本里的题目（可批量）移动到另一个错题本 ----------
+    def _q_list_menu(self, pos):
+        """错题本管理页题目列表右键菜单。"""
+        if not hasattr(self, "q_list"):
+            return
+        it = self.q_list.itemAt(pos)
+        if it is not None:
+            self.q_list.setCurrentItem(it)
+        menu = QMenu(self)
+        menu.addAction("编辑题目…", lambda: self._edit_question())
+        menu.addAction("移动到其他错题本…", lambda: self._move_question_dialog())
+        menu.addAction("增加附图…", lambda: self._add_question_figures())
+        menu.addAction("加入组卷", lambda: self._add_current_q_to_paper())
+        menu.addSeparator()
+        menu.addAction("删除题目", lambda: self._delete_question())
+        menu.exec(self.q_list.viewport().mapToGlobal(pos))
+
+    def _build_move_dialog(self):
+        """构建「移动题目到其他错题本」对话框；来源 = 当前错题本，默认勾选列表里当前选中的题目。"""
+        nb_id = self.nb_selector.currentData() if hasattr(self, "nb_selector") else None
+        cur_nb = self.current_nb or {}
+        if not nb_id:
+            return None
+        qs = db.list_questions(nb_id)
+        others = [nb for nb in db.list_notebooks() if nb["id"] != nb_id]
+        if not qs or not others:
+            return None
+        cur_item = self.q_list.currentItem() if hasattr(self, "q_list") else None
+        cur_q = cur_item.data(Qt.UserRole) if cur_item else None
+        cur_qid = (cur_q or {}).get("id") or ""
+        dlg = QDialog(self)
+        dlg.setWindowTitle("移动题目到其他错题本")
+        dlg.resize(600, 540)
+        dlg.setMinimumSize(480, 420)
+        v = QVBoxLayout(dlg)
+        head = QLabel(f"来源错题本：{cur_nb.get('name', '')}（共 {len(qs)} 题）\n"
+                      "勾选要移动的题目 → 选择目标错题本 → 点「移动」。")
+        head.setWordWrap(True)
+        v.addWidget(head)
+        sel_bar = QHBoxLayout()
+        btn_all = QPushButton("全选")
+        btn_none = QPushButton("全不选")
+        sel_bar.addWidget(btn_all)
+        sel_bar.addWidget(btn_none)
+        sel_label = QLabel("")
+        sel_label.setObjectName("hint")
+        sel_bar.addWidget(sel_label)
+        sel_bar.addStretch()
+        v.addLayout(sel_bar)
+        qlist = QListWidget()
+        for q in qs:
+            txt = (q["title_text"] or "（图片/纯几何图题）").replace("\n", " ")[:46]
+            it = QListWidgetItem(f"No.{q.get('seq') or '?'} · 第 {q['number'] or '?'} 题  {txt}")
+            it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+            it.setCheckState(Qt.Checked if q["id"] == cur_qid else Qt.Unchecked)
+            it.setData(Qt.UserRole, q)
+            qlist.addItem(it)
+        v.addWidget(qlist, 1)
+        trow = QHBoxLayout()
+        trow.addWidget(QLabel("移动到："))
+        combo = QComboBox()
+        for nb in others:
+            combo.addItem(f"{nb['name']}（{nb.get('count', 0)} 题）", nb["id"])
+        trow.addWidget(combo, 1)
+        v.addLayout(trow)
+        tip = QLabel("移动后：题目内容、分类、题型标签、错因、附图随题一起走；在目标错题本末尾按原顺序连续编号，"
+                     "来源错题本中后续题目编号自动往前递补。")
+        tip.setObjectName("hint")
+        tip.setWordWrap(True)
+        v.addWidget(tip)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        bb.button(QDialogButtonBox.StandardButton.Ok).setText("移动")
+        bb.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
+        bb.accepted.connect(self._on_move_dialog_accept)
+        bb.rejected.connect(dlg.reject)
+        v.addWidget(bb)
+        # 保存引用，供确认逻辑与回归测试使用
+        self.move_dlg = dlg
+        self.move_list = qlist
+        self.move_target_combo = combo
+        self.move_sel_label = sel_label
+        self.move_btn_all = btn_all
+        self.move_btn_none = btn_none
+        self.move_btn_ok = bb.button(QDialogButtonBox.StandardButton.Ok)
+        self.move_btn_cancel = bb.button(QDialogButtonBox.StandardButton.Cancel)
+
+        def _refresh_sel(*_a):
+            n = sum(1 for i in range(qlist.count()) if qlist.item(i).checkState() == Qt.Checked)
+            sel_label.setText(f"已勾选 {n} / {qlist.count()} 道")
+
+        def _set_all(state):
+            qlist.blockSignals(True)
+            for i in range(qlist.count()):
+                qlist.item(i).setCheckState(state)
+            qlist.blockSignals(False)
+            _refresh_sel()
+
+        btn_all.clicked.connect(lambda *_: _set_all(Qt.Checked))
+        btn_none.clicked.connect(lambda *_: _set_all(Qt.Unchecked))
+        qlist.itemChanged.connect(_refresh_sel)
+        _refresh_sel()
+        return dlg
+
+    def _move_question_dialog(self):
+        """错题本管理页「移动题目」入口：弹出对话框选择题目与目标错题本。"""
+        nb_id = self.nb_selector.currentData() if hasattr(self, "nb_selector") else None
+        if not nb_id:
+            return
+        if not db.list_questions(nb_id):
+            QMessageBox.information(self, "提示", "当前错题本还没有题目，无法移动。")
+            return
+        if not [nb for nb in db.list_notebooks() if nb["id"] != nb_id]:
+            QMessageBox.information(self, "提示", "还没有其他错题本。\n请先点「新建」创建一个错题本，再回来移动题目。")
+            return
+        dlg = self._build_move_dialog()
+        if dlg is None:
+            return
+        try:
+            dlg.exec()
+        finally:
+            self.move_dlg = None
+
+    def _on_move_dialog_accept(self):
+        """对话框点「移动」：收集勾选的题目，调用 _move_questions_to 执行。"""
+        dlg = getattr(self, "move_dlg", None)
+        if dlg is None:
+            return
+        qids = []
+        for i in range(self.move_list.count()):
+            it = self.move_list.item(i)
+            if it.checkState() == Qt.Checked:
+                qids.append((it.data(Qt.UserRole) or {}).get("id"))
+        qids = [x for x in qids if x]
+        if not qids:
+            QMessageBox.information(self, "提示", "请至少勾选一道要移动的题目。")
+            return
+        tid = self.move_target_combo.currentData()
+        res = self._move_questions_to(tid, qids)
+        if res is not None and res.get("moved", 0):
+            dlg.accept()
+
+    def _move_questions_to(self, target_nb_id: str, qids: list[str]):
+        """执行移动：写库 → 刷新错题本计数 / 题目列表 / 组卷列表 → 提示结果。"""
+        qids = [x for x in (qids or []) if x]
+        if not qids:
+            return None
+        src_nb = dict(self.current_nb or {})
+        try:
+            res = db.move_questions(qids, target_nb_id)
+        except Exception as exc:
+            QMessageBox.warning(self, "移动失败", str(exc))
+            return None
+        moved = int(res.get("moved") or 0)
+        tgt = db.get_notebook(target_nb_id) or {}
+        tgt_name = tgt.get("name", "")
+        self._refresh_notebooks()
+        self._refresh_print_list()
+        self._update_print_count()
+        if not moved:
+            QMessageBox.information(self, "提示", "没有可移动的题目（勾选的题目已经在该错题本中）。")
+            return res
+        src_left = len(db.list_questions(src_nb.get("id") or "")) if src_nb.get("id") else 0
+        tgt_total = len(db.list_questions(target_nb_id))
+        self.statusBar().showMessage(
+            f"已移动 {moved} 道题到「{tgt_name}」；来源错题本剩余 {src_left} 题，编号已自动往前递补")
+        QMessageBox.information(
+            self, "移动完成",
+            f"已将 {moved} 道题移动到「{tgt_name}」，在目标错题本末尾连续编号（现共 {tgt_total} 题）。\n"
+            f"来源错题本「{src_nb.get('name', '')}」剩余 {src_left} 题，编号已自动往前递补。")
+        return res
+
     def _resequence_current_notebook(self):
         """按当前顺序重新给当前错题本连续编号 1..N（补齐删除后的空号 / 修正导入造成的跳号）。"""
         nb_id = self.nb_selector.currentData() if hasattr(self, "nb_selector") else None
@@ -7650,6 +7826,36 @@ def main():
                     and hasattr(win, "_cloud_on_restore_ok") and hasattr(win, "_cloud_auto_backup_on_exit"))
             except Exception:
                 cloud_ok = False
+            try:
+                # v4.4.0：错题移动（源错题本删除后编号往前递补；目标错题本末尾连续编号；字段随题保留）
+                _nb_a = db.create_notebook("自检-移动源", "数学")
+                _nb_b = db.create_notebook("自检-移动目标", "数学")
+                _mq = [db.add_question({"notebook_id": _nb_a["id"], "title_text": f"移动自检题 {i}",
+                                        "category": "几何", "question_tags": ["计算"],
+                                        "figure_paths": [], "blank_lines": 3}) for i in range(1, 4)]
+                _mb = db.add_question({"notebook_id": _nb_b["id"], "title_text": "目标已有题",
+                                       "category": "面积"})
+                _mv = db.move_questions([_mq[0]["id"], _mq[2]["id"]], _nb_b["id"])
+                _aq = db.list_questions(_nb_a["id"])
+                _bq = db.list_questions(_nb_b["id"])
+                _noop = db.move_questions([_mb["id"]], _nb_b["id"])
+                _empty = db.move_questions([], _nb_b["id"])
+                moved_ok = bool(
+                    _mv["moved"] == 2 and _mv["target_seqs"] == [2, 3]
+                    and _mv["sources"] == [_nb_a["id"]]
+                    and _mv["resequenced_sources"] == {_nb_a["id"]: 1}
+                    and [q["seq"] for q in _aq] == [1] and _aq[0]["title_text"] == "移动自检题 2"
+                    and [q["seq"] for q in _bq] == [1, 2, 3]
+                    and [q["title_text"] for q in _bq] == ["目标已有题", "移动自检题 1", "移动自检题 3"]
+                    and _bq[1]["category"] == "几何" and _bq[1]["blank_lines"] == 3
+                    and db.parse_question_tags(_bq[1]["question_tags"]) == ["计算"]
+                    and _noop["moved"] == 0 and _empty["moved"] == 0
+                    and hasattr(win, "_move_question_dialog") and hasattr(win, "_move_questions_to")
+                    and hasattr(win, "_on_move_dialog_accept") and hasattr(win, "_build_move_dialog"))
+                db.delete_notebook(_nb_a["id"])
+                db.delete_notebook(_nb_b["id"])
+            except Exception:
+                moved_ok = False
             info = (f"SELFTEST OK | OCR: {ocr_info} | Formula: {win.formula.engine_name} | "
                     f"AI4: {seg4} | DIS: {dis} | Infer: {infer_ok} | Reflow: {rf_ok} | "
                     f"Dedupe: {dedupe_ok} | FigPrint: {fig_ok} | ETextDOCX: {et_ok} | B5PrintPNG: {pr_ok} | "
@@ -7659,7 +7865,7 @@ def main():
                     f"MultiPage: {multipage_ok} | BankFigure: {bank_fig_ok} | FigureFlow: {figure_flow_ok} | "
                     f"Resequence: {resequence_ok} | CatManage: {cat_ok} | BleachProtect: {bleach_protect_ok} | ItemBlank: {item_blank_ok} | "
                     f"BankSort: {bank_sort_ok} | FigPos: {fig_pos_ok} | "
-                    f"TagSort: {_tag_sort_ok} | A3Land: {_a3_ok} | CloudBackup: {cloud_ok} | "
+                    f"TagSort: {_tag_sort_ok} | A3Land: {_a3_ok} | CloudBackup: {cloud_ok} | MovedQ: {moved_ok} | "
                     f"Notebooks: {[(n['name'], n.get('count', 0)) for n in nbs]}")
             print(info, flush=True)
             _selftest_output(info)

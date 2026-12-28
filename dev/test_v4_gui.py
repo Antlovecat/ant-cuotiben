@@ -2266,6 +2266,149 @@ def main():
             except Exception:
                 pass
 
+    # ---------- v4.4.0 [65] 错题本内错题移动：从一个错题本移动到另一个错题本 ----------
+    _prev_nb = win.current_nb["id"] if win.current_nb else None
+    _nb_a = db.create_notebook("移动测试-源", "数学")
+    _nb_b = db.create_notebook("移动测试-目标", "数学")
+    _fig = TMP / "move_fig.png"
+    cv2.imwrite(str(_fig), make_color_img((0, 0, 255), "fig"))
+    _qa = []
+    for _i, (_tt, _cat, _tags, _figs, _bl) in enumerate([
+            ("源题1 计算面积", "面积", ["计算"], [], 2),
+            ("源题2 判断对错", "几何", ["判断"], [str(_fig)], 4),
+            ("源题3 选择题", "面积", ["选择"], [], 2),
+            ("源题4 解决问题", "几何", ["解决问题"], [], 2)], start=1):
+        _qa.append(db.add_question({"notebook_id": _nb_a["id"], "number": str(_i), "title_text": _tt,
+                                    "category": _cat, "question_tags": _tags,
+                                    "figure_paths": _figs, "blank_lines": _bl}))
+    _qb0 = db.add_question({"notebook_id": _nb_b["id"], "number": "1", "title_text": "目标原有题",
+                            "category": "面积", "question_tags": ["填空"]})
+    win._refresh_notebooks()
+    win.q_cat_filter.setCurrentIndex(0)
+    win.q_tag_filter.setCurrentIndex(0)
+    win.q_sort_combo.setCurrentIndex(0)
+    win.nb_selector.setCurrentIndex(win.nb_selector.findData(_nb_a["id"]))   # 切到来源错题本
+    u.QApplication.processEvents()
+    assert win.current_nb["id"] == _nb_a["id"] and win.q_list.count() == 4, win.q_list.count()
+    win.q_list.setCurrentRow(1)      # 选中「源题2 判断对错」
+    u.QApplication.processEvents()
+    MSGS.clear()
+
+    # 1) 对话框：来源 / 题目列表 / 默认勾选当前题 / 目标不含自己 / 全选与全不选
+    _dlg = win._build_move_dialog()
+    assert _dlg is not None and _dlg.windowTitle() == "移动题目到其他错题本"
+    assert win.move_list.count() == 4
+    _checked = [i for i in range(win.move_list.count()) if win.move_list.item(i).checkState() == Qt.Checked]
+    assert _checked == [1], _checked
+    assert "已勾选 1 / 4 道" in win.move_sel_label.text(), win.move_sel_label.text()
+    _tgt_ids = [win.move_target_combo.itemData(i) for i in range(win.move_target_combo.count())]
+    assert _nb_b["id"] in _tgt_ids and _nb_a["id"] not in _tgt_ids, _tgt_ids
+    assert win.move_btn_ok.text() == "移动" and win.move_btn_cancel.text() == "取消"
+    win.move_btn_all.click()
+    u.QApplication.processEvents()
+    assert "已勾选 4 / 4 道" in win.move_sel_label.text(), win.move_sel_label.text()
+    win.move_btn_none.click()
+    u.QApplication.processEvents()
+    assert "已勾选 0 / 4 道" in win.move_sel_label.text(), win.move_sel_label.text()
+    # 未勾选点「移动」→ 提示且不移动、对话框不关闭
+    win._on_move_dialog_accept()
+    assert MSGS and MSGS[-1][0] == "info" and "请至少勾选" in MSGS[-1][2], MSGS
+    assert len(db.list_questions(_nb_a["id"])) == 4
+    assert _dlg.result() != u.QDialog.DialogCode.Accepted
+
+    # 2) 勾选第 2、4 题（index 1、3）移动到目标错题本
+    MSGS.clear()
+    win.move_list.item(1).setCheckState(Qt.Checked)
+    win.move_list.item(3).setCheckState(Qt.Checked)
+    win.move_target_combo.setCurrentIndex(win.move_target_combo.findData(_nb_b["id"]))
+    assert "已勾选 2 / 4 道" in win.move_sel_label.text(), win.move_sel_label.text()
+    win.move_btn_ok.click()
+    u.QApplication.processEvents()
+    win.move_dlg = None
+    _a_after = db.list_questions(_nb_a["id"])
+    _b_after = db.list_questions(_nb_b["id"])
+    assert [q["title_text"] for q in _a_after] == ["源题1 计算面积", "源题3 选择题"], _a_after
+    assert [q["seq"] for q in _a_after] == [1, 2], _a_after
+    assert [q["title_text"] for q in _b_after] == ["目标原有题", "源题2 判断对错", "源题4 解决问题"], _b_after
+    assert [q["seq"] for q in _b_after] == [1, 2, 3], _b_after
+    _q2m = _b_after[1]
+    assert _q2m["category"] == "几何" and db.parse_question_tags(_q2m["question_tags"]) == ["判断"]
+    assert db.load_figure_paths(_q2m) == [str(_fig)] and _q2m["blank_lines"] == 4
+    assert _b_after[2]["category"] == "几何" and db.parse_question_tags(_b_after[2]["question_tags"]) == ["解决问题"]
+    assert MSGS and MSGS[-1][1] == "移动完成", MSGS
+    assert "2 道题" in MSGS[-1][2] and "移动测试-目标" in MSGS[-1][2] and "剩余 2 题" in MSGS[-1][2] \
+        and "往前递补" in MSGS[-1][2], MSGS[-1][2]
+
+    # 3) 界面同步：列表刷新为剩余 2 题、下拉计数、状态栏
+    assert win.current_nb["id"] == _nb_a["id"] and win.q_list.count() == 2, win.q_list.count()
+    assert win.q_list.item(0).text().startswith("No.1") and win.q_list.item(1).text().startswith("No.2")
+    assert "源题2" not in win.q_list.item(0).text() and "源题2" not in win.q_list.item(1).text()
+    _sel_txt = [win.nb_selector.itemText(i) for i in range(win.nb_selector.count())]
+    assert any(t.startswith("移动测试-源（2 题）") for t in _sel_txt), _sel_txt
+    assert any(t.startswith("移动测试-目标（3 题）") for t in _sel_txt), _sel_txt
+    assert "已移动 2 道题" in win.statusBar().currentMessage() and "剩余 2 题" in win.statusBar().currentMessage(), \
+        win.statusBar().currentMessage()
+
+    # 4) 再次打开对话框：来源剩余 2 题，默认勾选当前题（源题3）；只移走选中的 1 题 → 来源剩 1 题
+    win.q_list.setCurrentRow(1)   # 选中「源题3 选择题」
+    u.QApplication.processEvents()
+    _dlg2 = win._build_move_dialog()
+    assert _dlg2 is not None and win.move_list.count() == 2
+    _ck2 = [i for i in range(2) if win.move_list.item(i).checkState() == Qt.Checked]
+    assert _ck2 == [1], _ck2
+    win.move_target_combo.setCurrentIndex(win.move_target_combo.findData(_nb_b["id"]))
+    MSGS.clear()
+    win._on_move_dialog_accept()
+    u.QApplication.processEvents()
+    win.move_dlg = None
+    _a3 = db.list_questions(_nb_a["id"])
+    assert [q["title_text"] for q in _a3] == ["源题1 计算面积"] and [q["seq"] for q in _a3] == [1], _a3
+    _b3 = db.list_questions(_nb_b["id"])
+    assert [q["title_text"] for q in _b3] == ["目标原有题", "源题2 判断对错", "源题4 解决问题", "源题3 选择题"], _b3
+    assert [q["seq"] for q in _b3] == [1, 2, 3, 4]
+    assert win.q_list.count() == 1 and MSGS[-1][1] == "移动完成" and "剩余 1 题" in MSGS[-1][2], MSGS
+
+    # 4b) 来源仅剩 1 题：默认勾选该题 → 全选 → 移走最后一题，来源清空、目标追加为 No.5
+    _dlg3 = win._build_move_dialog()
+    assert _dlg3 is not None and win.move_list.count() == 1
+    assert [i for i in range(1) if win.move_list.item(i).checkState() == Qt.Checked] == [0]
+    win.move_btn_all.click()
+    win.move_target_combo.setCurrentIndex(win.move_target_combo.findData(_nb_b["id"]))
+    MSGS.clear()
+    win._on_move_dialog_accept()
+    u.QApplication.processEvents()
+    win.move_dlg = None
+    assert db.list_questions(_nb_a["id"]) == []
+    _b4 = db.list_questions(_nb_b["id"])
+    assert [q["title_text"] for q in _b4] == ["目标原有题", "源题2 判断对错", "源题4 解决问题",
+                                              "源题3 选择题", "源题1 计算面积"], _b4
+    assert [q["seq"] for q in _b4] == [1, 2, 3, 4, 5]
+    assert win.q_list.count() == 0 and MSGS[-1][1] == "移动完成" and "剩余 0 题" in MSGS[-1][2], MSGS
+
+    # 5) 空来源提示 / 目标不存在提示 / 移动到同一本不重复移动
+    MSGS.clear()
+    win._move_question_dialog()
+    assert MSGS and MSGS[-1][0] == "info" and "还没有题目" in MSGS[-1][2], MSGS
+    MSGS.clear()
+    assert win._move_questions_to("no_such_notebook", [_qb0["id"]]) is None
+    assert MSGS and MSGS[-1][0] == "warn" and MSGS[-1][1] == "移动失败" and "不存在" in MSGS[-1][2], MSGS
+    MSGS.clear()
+    _r0 = win._move_questions_to(_nb_b["id"], [_qb0["id"]])
+    assert _r0 is not None and _r0["moved"] == 0
+    assert MSGS and MSGS[-1][0] == "info" and "没有可移动的题目" in MSGS[-1][2], MSGS
+    log(f"[65] 错题移动：对话框默认勾选当前题/全选全不选/未勾选提示；移动 2 题后来源 [源题1,源题3] 编号 1..2 递补、"
+        f"目标 [目标原有题,源题2,源题4] 编号 1..3 且分类/题型/附图/空行保留；下拉计数 源（2 题）/目标（3 题）；"
+        f"再分两次各移 1 题，来源清空、目标编号 1..5 连续；空来源/目标不存在/同本重复移动均正确提示")
+
+    # 清理：切回原错题本并删除测试错题本
+    if _prev_nb:
+        win.nb_selector.setCurrentIndex(win.nb_selector.findData(_prev_nb))
+        u.QApplication.processEvents()
+    db.delete_notebook(_nb_a["id"])
+    db.delete_notebook(_nb_b["id"])
+    win._refresh_notebooks()
+    u.QApplication.processEvents()
+
     win._closing = True
     win.close()
     u.QApplication.processEvents()

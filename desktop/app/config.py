@@ -7,7 +7,7 @@ from pathlib import Path
 
 APP_NAME = "CuotiStudio"
 APP_TITLE = "Ant错题本 — 原生错题整理与打印工具"
-VERSION = "4.3.0"
+VERSION = "4.4.0"
 
 
 def app_data_dir() -> Path:
