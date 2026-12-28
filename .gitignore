@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# 打包与构建产物
+build/
+build_*/
+dist/
+dist_*/
+*.log
+
+# 本地数据：题库、图片、设置（可能含个人数据与云备份凭据）
+data/
+data_*/
+data_backup_*/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+settings.json
+
+# 模型文件（单文件约 169 MB，不随仓库分发）
+*.onnx
+
+# 系统与 IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+local.properties
